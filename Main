@@ -1,0 +1,286 @@
+import pygame
+import random
+import time
+
+# --- CONFIG ---
+WIDTH, HEIGHT = 480, 320
+GREEN = (20, 255, 20)
+BG_GREEN = (5, 10, 5)
+
+pygame.init()
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+font = pygame.font.SysFont("Courier", 14, bold=True)
+clock = pygame.time.Clock()
+
+# --- DATA ---
+GEAR_DATA = {
+    "M": ["Lead Pipe", "Combat Knife", "Sledgehammer", "Ripper", "Shishkebab", "Super Sledge"],
+    "B": ["10mm Pistol", ".44 Magnum", "Assault Rifle", "Sniper Rifle", "Combat Shotgun", "Minigun"],
+    "E": ["Laser Musket", "Laser Pistol", "Laser Rifle", "Plasma Pistol", "Plasma Rifle", "Plasma Caster"],
+    "A": ["Vault Suit", "Leather Armor", "Metal Armor", "Combat Armor", "Synth Armor", "Power Armor"]
+}
+
+SODA_DATA = [
+    {"name": "Nuka-Cola", "cost": 20, "hp": 20, "rads": 5},
+    {"name": "Nuka-Cherry", "cost": 40, "hp": 50, "rads": 5},
+    {"name": "Nuka-Grape", "cost": 80, "hp": 100, "rads": 2},
+    {"name": "Nuka-Orange", "cost": 120, "hp": 150, "rads": 5},
+    {"name": "Nuka-Victory", "cost": 200, "hp": 250, "rads": 10},
+    {"name": "Nuka-Quantum", "cost": 350, "hp": 500, "rads": 20}
+]
+
+AID_DATA = [
+    {"name": "Rad-Away", "cost": 50, "type": "INSTANT"},
+    {"name": "Rad-X", "cost": 40, "type": "BUFF", "dur": 120},
+    {"name": "Med-X", "cost": 50, "type": "BUFF", "dur": 120},
+    {"name": "Anti-Rad", "cost": 60, "type": "BUFF", "dur": 180},
+    {"name": "Psycho", "cost": 75, "type": "BUFF", "dur": 60}
+]
+
+class PipBoy:
+    def __init__(self):
+        self.reset_full()
+
+    def reset_full(self):
+        self.color, self.bg_color = GREEN, BG_GREEN
+        self.active_tab, self.active_sub = "STAT", "STATUS"
+        self.hp, self.rads, self.level, self.xp, self.caps = 200, 0, 1, 0, 200
+        self.karma, self.crates, self.scroll_y = 0, 0, 0
+        self.base_special = {s: 1 for s in "SPECIAL"}
+        self.stat_points = 28
+        self.setup_mode = True
+        self.timers = {}
+        self.inventory = [
+            {"name": "10mm Pistol", "type": "WEAP", "subtype": "B", "tier": 1, "eq": True, "val": 50},
+            {"name": "Vault Suit", "type": "ARMOR", "tier": 1, "eq": True, "val": 40},
+            {"name": "Stimpak", "type": "AID", "qty": 5, "val": 25},
+            {"name": "Bullets", "type": "AMMO", "qty": 100, "val": 2},
+            {"name": "Batteries", "type": "AMMO", "qty": 50, "val": 3}
+        ]
+        self.quests = []
+
+    def get_max_hp(self):
+        return 200 + ((self.level - 1) * 10) + (self.base_special['E'] * 10)
+
+    def is_buff_active(self, name):
+        return self.timers.get(name, 0) > time.time()
+
+    def get_price_mod(self):
+        if self.karma >= 50: return 0.85 
+        if self.karma <= -50: return 1.25 
+        return 1.0
+
+    def run_quest(self, q):
+        weap = next((i for i in self.inventory if i.get('eq') and i['type'] == "WEAP"), {"subtype": "M", "tier": 0})
+        armr = next((i for i in self.inventory if i.get('eq') and i['type'] == "ARMOR"), {"tier": 0})
+        
+        out_of_ammo = False
+        if q['type'] == "FIGHT":
+            ammo_type = "Bullets" if weap['subtype'] == "B" else "Batteries" if weap['subtype'] == "E" else None
+            if ammo_type:
+                stk = next((i for i in self.inventory if i['name'] == ammo_type), None)
+                needed = random.randint(5, 10)
+                if stk and stk['qty'] >= needed: stk['qty'] -= needed
+                else: out_of_ammo = True
+
+        avg_stat = sum(self.base_special[s] for s in q['stats'].split()) / 3
+        success_chance = (50 + (avg_stat * 3) - (q['diff'] * 2))
+        if out_of_ammo: success_chance -= 20
+
+        if (random.randint(1, 100) - self.base_special['L']) <= success_chance:
+            self.xp += q['diff'] * 60
+            self.caps += q['diff'] * 25
+            self.karma += (10 if q['type'] == "TALK" and q['diff'] > 30 else 5)
+            if random.random() < (0.2 + (self.base_special['L'] * 0.02)): self.crates += 1
+            if self.xp >= self.level * 500 and self.level < 50:
+                self.level += 1
+                self.stat_points += 1
+        
+        if q['type'] == "FIGHT":
+            dodge = (15 if self.is_buff_active("Psycho") else 0) + (weap['tier'] * 4)
+            if random.randint(1, 100) > dodge:
+                dmg = (random.randint(10, 20) * (q['diff'] / 5)) * (1.5 if out_of_ammo else 1.0)
+                res = (8 if self.is_buff_active("Med-X") else 0) + (armr['tier'] * 3)
+                self.hp -= max(2, dmg - res)
+        self.quests.remove(q)
+
+def draw_t(txt, x, y, col=None):
+    screen.blit(font.render(str(txt), True, col or pip.color), (x, y))
+
+def draw_btn(txt, x, y, w, h):
+    rect = pygame.Rect(x, y, w, h)
+    pygame.draw.rect(screen, pip.color, rect, 1)
+    surf = font.render(str(txt), True, pip.color)
+    screen.blit(surf, (x + (w - surf.get_width())//2, y + (h - surf.get_height())//2))
+    return rect
+
+pip = PipBoy()
+running = True
+
+while running:
+    screen.fill(pip.bg_color)
+    m_pos, clicked = (0,0), False
+    for e in pygame.event.get():
+        if e.type == pygame.QUIT: running = False
+        if e.type == pygame.MOUSEBUTTONUP: m_pos, clicked = e.pos, True
+
+    if pip.setup_mode:
+        draw_t("--- INITIALIZE SPECIAL ---", 20, 15)
+        for i, s in enumerate("SPECIAL"):
+            y = 50 + (i * 24)
+            draw_t(f"{s}: {pip.base_special[s]}", 40, y)
+            if pip.stat_points > 0 and pip.base_special[s] < 10:
+                if draw_btn("+", 120, y-4, 30, 20).collidepoint(m_pos) and clicked:
+                    pip.base_special[s]+=1; pip.stat_points-=1
+            if pip.base_special[s] > 1:
+                if draw_btn("-", 155, y-4, 30, 20).collidepoint(m_pos) and clicked:
+                    pip.base_special[s]-=1; pip.stat_points+=1
+        draw_t(f"POINTS LEFT: {pip.stat_points}", 230, 50)
+        if pip.stat_points == 0:
+            if draw_btn("START SYSTEM", 240, 220, 150, 45).collidepoint(m_pos) and clicked: pip.setup_mode = False
+
+    elif pip.hp <= 0 or pip.rads >= 1000:
+        draw_t("SYSTEM HALTED", 180, 140)
+        if draw_btn("REBOOT", 190, 180, 100, 45).collidepoint(m_pos) and clicked: pip.reset_full()
+
+    else:
+        tabs = ["STAT", "INV", "DATA", "SHOP", "LOOT"]
+        for i, t in enumerate(tabs):
+            if draw_btn(t, 2+(i*95), 5, 92, 35).collidepoint(m_pos) and clicked: 
+                pip.active_tab = t; pip.scroll_y = 0; pip.active_sub = "WEAP"
+
+        if pip.active_tab in ["INV", "SHOP", "DATA"]:
+            if draw_btn("^", 435, 85, 35, 60).collidepoint(m_pos) and clicked: pip.scroll_y = min(0, pip.scroll_y + 45)
+            if draw_btn("v", 435, 230, 35, 60).collidepoint(m_pos) and clicked: pip.scroll_y -= 45
+
+        if pip.active_tab == "STAT":
+            draw_t(f"HP: {int(pip.hp)}/{pip.get_max_hp()}", 40, 60)
+            draw_t(f"RADS: {pip.rads}/1000", 40, 85)
+            draw_t(f"CAPS: {pip.caps}", 40, 110)
+            draw_t(f"LEVEL: {pip.level}", 40, 135)
+            draw_t(f"KARMA: {pip.karma}", 40, 160)
+            
+            # Ammo Counter on main screen
+            b_qty = next((i['qty'] for i in pip.inventory if i['name'] == "Bullets"), 0)
+            e_qty = next((i['qty'] for i in pip.inventory if i['name'] == "Batteries"), 0)
+            draw_t(f"AMMO: B:{b_qty} E:{e_qty}", 40, 185)
+
+            pygame.draw.line(screen, pip.color, (240, 60), (240, 280), 1)
+            draw_t("-- SPECIAL --", 260, 60)
+            for i, s in enumerate("SPECIAL"):
+                draw_t(f"{s}: {pip.base_special[s]}", 260, 85 + (i * 22))
+
+        elif pip.active_tab == "INV":
+            subs = ["WEAP", "ARMOR", "AID", "AMMO"]
+            for i, s in enumerate(subs):
+                if draw_btn(s, 10+(i*75), 45, 70, 30).collidepoint(m_pos) and clicked: pip.active_sub = s; pip.scroll_y = 0
+            items = [i for i in pip.inventory if i['type'] == pip.active_sub]
+            for i, item in enumerate(items):
+                y = 85 + (i*40) + pip.scroll_y
+                if 80 < y < 290:
+                    lbl = f"{item['name']} " + (f"x{item['qty']}" if 'qty' in item else "") + (" (EQ)" if item.get('eq') else "")
+                    if draw_btn(lbl, 30, y, 390, 35).collidepoint(m_pos) and clicked:
+                        if item['type'] in ["WEAP", "ARMOR"]:
+                            for o in pip.inventory: 
+                                if o['type'] == item['type']: o['eq'] = False
+                            item['eq'] = True
+                        elif item['type'] == "AID":
+                            if item['name'] == "Stimpak": pip.hp = min(pip.get_max_hp(), pip.hp + (pip.get_max_hp()*0.35))
+                            elif item['name'] == "Rad-Away": pip.rads = max(0, pip.rads - 150)
+                            elif "Nuka" in item['name']: pip.hp=min(pip.get_max_hp(), pip.hp+item['hp']); pip.rads+=item['rads']
+                            elif "dur" in item: pip.timers[item['name']] = time.time() + item['dur']
+                            item['qty'] -= 1
+                            if item['qty'] <= 0: pip.inventory.remove(item)
+
+        elif pip.active_tab == "DATA":
+            if draw_btn("+ FIGHT", 40, 45, 120, 35).collidepoint(m_pos) and clicked:
+                pip.quests.append({"type":"FIGHT", "diff": random.randint(1, 60), "stats":"S E A"})
+            if draw_btn("+ TALK", 170, 45, 120, 35).collidepoint(m_pos) and clicked:
+                pip.quests.append({"type":"TALK", "diff": random.randint(1, 60), "stats":"C I L"})
+            for i, q in enumerate(pip.quests):
+                y = 85 + (i*45) + pip.scroll_y
+                if 80 < y < 290:
+                    if draw_btn(f"RUN {q['type']} L{q['diff']}", 40, y, 200, 40).collidepoint(m_pos) and clicked: pip.run_quest(q)
+                    if draw_btn("X", 250, y, 40, 40).collidepoint(m_pos) and clicked: pip.quests.remove(q)
+
+        elif pip.active_tab == "SHOP":
+            subs = ["GEAR", "SODA", "AID", "AMMO", "SELL"]
+            for i, s in enumerate(subs):
+                if draw_btn(s, 5+(i*75), 45, 70, 30).collidepoint(m_pos) and clicked: pip.active_sub = s; pip.scroll_y = 0
+            
+            p_mod = pip.get_price_mod()
+            if pip.active_sub == "GEAR":
+                tier = min(6, (pip.level // 8) + 1)
+                for i, stype in enumerate(["M", "B", "E", "A"]):
+                    name, cost = GEAR_DATA[stype][tier-1], int(150 * tier * p_mod)
+                    y = 85 + (i*45) + pip.scroll_y
+                    if 80 < y < 290 and draw_btn(f"{name}: {cost}c", 40, y, 380, 40).collidepoint(m_pos) and clicked:
+                        if pip.caps >= cost:
+                            pip.caps -= cost
+                            pip.inventory.append({"name": name, "type": "ARMOR" if stype=="A" else "WEAP", "tier": tier, "subtype": stype, "val": 150*tier//2})
+            elif pip.active_sub == "AMMO":
+                for i, am in enumerate([("Bullets", 25, 50), ("Batteries", 40, 50)]):
+                    cost = int(am[1] * p_mod)
+                    y = 85 + (i*45)
+                    if draw_btn(f"BUY {am[0]} ({cost}c)", 30, y, 390, 40).collidepoint(m_pos) and clicked:
+                        if pip.caps >= cost:
+                            pip.caps -= cost
+                            stk = next((it for it in pip.inventory if it['name'] == am[0]), None)
+                            if stk: stk['qty'] += am[2]
+                            else: pip.inventory.append({"name": am[0], "type": "AMMO", "qty": am[2], "val": am[1]//2})
+            elif pip.active_sub in ["SODA", "AID"]:
+                list_data = SODA_DATA if pip.active_sub == "SODA" else AID_DATA
+                for i, item in enumerate(list_data):
+                    cost = int(item['cost'] * p_mod)
+                    y = 85 + (i*45) + pip.scroll_y
+                    if 80 < y < 290 and draw_btn(f"{item['name']} ({cost}c)", 40, y, 380, 40).collidepoint(m_pos) and clicked:
+                        if pip.caps >= cost:
+                            pip.caps -= cost
+                            exist = next((it for it in pip.inventory if it['name'] == item['name']), None)
+                            if exist: exist['qty'] += 1
+                            else: 
+                                n = {"name": item['name'], "type": "AID", "qty": 1, "val": item['cost']//2}
+                                if "hp" in item: n.update({"hp": item["hp"], "rads": item["rads"]})
+                                if "dur" in item: n["dur"] = item["dur"]
+                                pip.inventory.append(n)
+            elif pip.active_sub == "SELL":
+                sell_mod = 1.2 if pip.karma <= -50 else 1.0
+                sellable = [i for i in pip.inventory if not i.get('eq') and i['type'] in ["WEAP", "ARMOR"]]
+                for i, item in enumerate(sellable):
+                    val = int(item['val'] * sell_mod)
+                    y = 85 + (i*45) + pip.scroll_y
+                    if 80 < y < 290 and draw_btn(f"SELL {item['name']} (+{val}c)", 40, y, 380, 40).collidepoint(m_pos) and clicked:
+                        pip.caps += val; pip.inventory.remove(item)
+
+        elif pip.active_tab == "LOOT":
+            draw_t(f"CRATES: {pip.crates}", 40, 60)
+            if pip.crates > 0 and draw_btn("OPEN CRATE", 40, 90, 200, 45).collidepoint(m_pos) and clicked:
+                pip.crates -= 1
+                pip.caps += random.randint(50, 150) + (pip.level * 25)
+                pip.xp += 100 + (pip.level * 10)
+                
+                # Scaled Loot Chance
+                roll = random.random()
+                if roll < 0.35: # 35% chance for level-appropriate gear
+                    tier = min(6, (pip.level // 8) + 1)
+                    stype = random.choice(["M", "B", "E", "A"])
+                    name = GEAR_DATA[stype][tier-1]
+                    pip.inventory.append({
+                        "name": name, 
+                        "type": "ARMOR" if stype=="A" else "WEAP", 
+                        "tier": tier, 
+                        "subtype": stype, 
+                        "val": 150*tier//2
+                    })
+                elif roll < 0.70: # 35% chance for ammo
+                    a = random.choice(["Bullets", "Batteries"])
+                    s = next((it for it in pip.inventory if it['name'] == a), None)
+                    if s: s['qty'] += 30
+            
+            if draw_btn("STEAL CRATE", 40, 150, 200, 45).collidepoint(m_pos) and clicked:
+                if random.random() < (0.3 + (pip.base_special['A']*0.03)): 
+                    pip.crates += 1; pip.karma -= 15
+                else: pip.karma -= 5
+
+    pygame.display.flip()
+    clock.tick(30)
